@@ -1,0 +1,61 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build site (inject obfuscated e-mail)
+        env:
+          EMAIL_SOLUCOES: ${{ secrets.EMAIL_SOLUCOES }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${EMAIL_SOLUCOES:-}" ]; then
+            echo "::error::Secret EMAIL_SOLUCOES não configurado no repositório."
+            exit 1
+          fi
+
+          mkdir -p dist
+          rsync -a --exclude='.git' --exclude='.github' --exclude='dist' ./ dist/
+
+          CODES=$(python3 -c "import os; print(','.join(str(ord(c)) for c in os.environ['EMAIL_SOLUCOES']))")
+
+          find dist -name "*.html" -print0 | xargs -0 sed -i "s/__EMAIL_CODES__/${CODES}/g"
+
+          if grep -rl "__EMAIL_CODES__" dist >/dev/null 2>&1; then
+            echo "::error::Placeholder __EMAIL_CODES__ não foi substituído em todos os arquivos."
+            exit 1
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
